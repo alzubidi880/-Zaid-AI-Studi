@@ -19,7 +19,7 @@ const DEFAULT_SETTINGS = {
   channelName: "روائع زيد الزبيدي",
   reciter: "زيد الزبيدي",
   reciterLatin: "Zaid Alzubaidi",
-  newChannelUrl: "",
+  newChannelUrl: "https://youtube.com/@z_alzubidi2026",
   mainChannelUrl: "",
   instagramUrl: "",
   tiktokUrl: "",
@@ -39,6 +39,7 @@ function load() {
   let s = {};
   try { s = JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch {}
   s.settings = { ...DEFAULT_SETTINGS, ...(s.settings || {}) };
+  if (!s.settings.newChannelUrl) s.settings.newChannelUrl = DEFAULT_SETTINGS.newChannelUrl;
   s.surahs = s.surahs || {};
   SURAHS.forEach(x => { s.surahs[x.n] = { status: "none", date: "", videoId: "", titleOverride: "", descOverride: "", notes: "", shorts: [], ...(s.surahs[x.n] || {}) }; });
   s.lives = s.lives || [];
