@@ -1,0 +1,603 @@
+// روائع زيد الزبيدي — لوحة إدارة القناة
+const STORE_KEY = "rawaea-zaid-v1";
+
+const SURAH_STATUS = {
+  none:      { label: "غير مسجلة", cls: "st-none" },
+  recorded:  { label: "مسجلة",     cls: "st-rec" },
+  edited:    { label: "جاهزة/مرفوعة", cls: "st-edit" },
+  scheduled: { label: "مجدولة",    cls: "st-sched" },
+  published: { label: "منشورة",    cls: "st-pub" }
+};
+const SHORT_STATUS = {
+  planned:   { label: "مخطط",  cls: "st-none" },
+  recorded:  { label: "مسجل",  cls: "st-rec" },
+  scheduled: { label: "مجدول", cls: "st-sched" },
+  published: { label: "منشور", cls: "st-pub" }
+};
+
+const DEFAULT_SETTINGS = {
+  channelName: "روائع زيد الزبيدي",
+  reciter: "زيد الزبيدي",
+  reciterLatin: "Zaid Alzubaidi",
+  newChannelUrl: "",
+  mainChannelUrl: "",
+  instagramUrl: "",
+  tiktokUrl: "",
+  extraHashtags: "",
+  descriptionFooter: "© جميع الحقوق محفوظة لقناة روائع زيد الزبيدي — يُسمح بالمشاركة مع ذكر المصدر.",
+  clientId: "",
+  categoryId: "22",
+  defaultTime: "20:00"
+};
+
+let state = load();
+let view = "dashboard";
+let surahFilter = "all", surahSearch = "", shortFilter = "all";
+let calMonth = (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })();
+
+function load() {
+  let s = {};
+  try { s = JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch {}
+  s.settings = { ...DEFAULT_SETTINGS, ...(s.settings || {}) };
+  s.surahs = s.surahs || {};
+  SURAHS.forEach(x => { s.surahs[x.n] = { status: "none", date: "", videoId: "", titleOverride: "", descOverride: "", notes: "", shorts: [], ...(s.surahs[x.n] || {}) }; });
+  s.lives = s.lives || [];
+  return s;
+}
+function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const uid = () => Math.random().toString(36).slice(2, 10);
+const fmtDate = d => d ? new Date(d).toLocaleString("ar", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
+const ymd = d => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
+
+function toast(msg, type = "") {
+  const t = document.createElement("div");
+  t.className = "toast " + type; t.textContent = msg;
+  $("#toasts").appendChild(t);
+  setTimeout(() => t.remove(), 4200);
+}
+async function copy(text, what = "النص") {
+  try { await navigator.clipboard.writeText(text); toast("تم نسخ " + what + " ✓", "ok"); }
+  catch { toast("تعذّر النسخ", "err"); }
+}
+
+// ---------- الإحصاءات ----------
+function stats() {
+  const list = SURAHS.map(s => state.surahs[s.n]);
+  const shorts = list.flatMap(x => x.shorts);
+  const now = new Date();
+  return {
+    recorded: list.filter(x => x.status !== "none").length,
+    unrecorded: list.filter(x => x.status === "none").length,
+    scheduled: list.filter(x => x.status === "scheduled").length,
+    published: list.filter(x => x.status === "published").length,
+    shortsPub: shorts.filter(x => x.status === "published").length,
+    shortsUnpub: shorts.filter(x => x.status !== "published").length,
+    shortsRec: shorts.filter(x => x.status !== "planned").length,
+    livesUpcoming: state.lives.filter(l => l.status !== "done" && new Date(l.date) > now).length
+  };
+}
+
+function allEvents() {
+  const ev = [];
+  SURAHS.forEach(s => {
+    const d = state.surahs[s.n];
+    if (d.date) ev.push({ date: d.date, kind: "surah", n: s.n, label: `${s.icon} سورة ${s.name}`, status: d.status });
+    d.shorts.forEach(sh => sh.date && ev.push({ date: sh.date, kind: "short", n: s.n, id: sh.id, label: `📱 شورت: ${s.name}${sh.from ? ` ${sh.from}–${sh.to}` : ""}`, status: sh.status }));
+  });
+  state.lives.forEach(l => l.date && ev.push({ date: l.date, kind: "live", id: l.id, label: `🔴 ${l.title}`, status: l.status }));
+  return ev.sort((a, b) => new Date(a.date) - new Date(b.date));
+}
+
+// ---------- العرض ----------
+function render() {
+  document.querySelectorAll(".nav button").forEach(b => b.classList.toggle("active", b.dataset.view === view));
+  $("#ytState").innerHTML = YT.connected() ? `<span class="dot on"></span> متصل بيوتيوب` : `<span class="dot"></span> غير متصل`;
+  const fn = { dashboard: renderDashboard, surahs: renderSurahs, shorts: renderShorts, lives: renderLives, calendar: renderCalendar, settings: renderSettings }[view];
+  $("#main").innerHTML = fn();
+  bindView();
+}
+
+function kpi(label, value, sub, cls = "") {
+  return `<div class="kpi ${cls}"><div class="kpi-v">${value}</div><div class="kpi-l">${label}</div>${sub ? `<div class="kpi-s">${sub}</div>` : ""}</div>`;
+}
+
+function renderDashboard() {
+  const st = stats();
+  const pct = Math.round(st.published / 114 * 100);
+  const recPct = Math.round(st.recorded / 114 * 100);
+  const upcoming = allEvents().filter(e => new Date(e.date) >= new Date(new Date().toDateString())).slice(0, 8);
+  const nextToRecord = SURAHS.filter(s => state.surahs[s.n].status === "none" && s.n > 1).slice(0, 5);
+  return `
+  <section class="hero">
+    <div>
+      <h1>${esc(state.settings.channelName)}</h1>
+      <p class="muted">ختمة كاملة من سورة البقرة إلى سورة الناس — أين وصلت اليوم؟</p>
+    </div>
+    <div class="ring" style="--p:${pct}"><span>${pct}%</span><small>منشور</small></div>
+  </section>
+  <div class="bar-wrap"><div class="bar-label">التسجيل: ${st.recorded} / 114</div><div class="bar"><i style="width:${recPct}%"></i></div></div>
+  <div class="bar-wrap"><div class="bar-label">النشر: ${st.published} / 114</div><div class="bar gold"><i style="width:${pct}%"></i></div></div>
+  <div class="kpis">
+    ${kpi("سور مسجلة", st.recorded, "", "k-rec")}
+    ${kpi("سور غير مسجلة", st.unrecorded, "", "k-none")}
+    ${kpi("سور مجدولة", st.scheduled, "", "k-sched")}
+    ${kpi("سور منشورة", st.published, "", "k-pub")}
+    ${kpi("شورتات منشورة", st.shortsPub, "", "k-pub")}
+    ${kpi("شورتات غير منشورة", st.shortsUnpub, `منها ${st.shortsRec} مسجلة`, "k-none")}
+    ${kpi("بثوث قادمة", st.livesUpcoming, "", "k-live")}
+  </div>
+  <div class="cols">
+    <div class="card">
+      <h3>📅 القادم في الجدول</h3>
+      ${upcoming.length ? `<ul class="list">${upcoming.map(e => `<li data-open="${e.kind}:${e.n || ""}:${e.id || ""}"><span>${esc(e.label)}</span><span class="muted">${fmtDate(e.date)}</span></li>`).join("")}</ul>` : `<p class="muted">لا يوجد شيء مجدول بعد. استخدم «الجدول» لتوليد خطة نشر تلقائية.</p>`}
+    </div>
+    <div class="card">
+      <h3>🎙️ التالي للتسجيل</h3>
+      ${nextToRecord.length ? `<ul class="list">${nextToRecord.map(s => `<li data-open="surah:${s.n}:"><span>${s.icon} سورة ${s.name}</span><span class="muted">${s.ayahs} آية</span></li>`).join("")}</ul>` : `<p class="muted">ما شاء الله، كل السور مسجلة 🤍</p>`}
+    </div>
+  </div>`;
+}
+
+function renderSurahs() {
+  const chips = [["all", "الكل"], ...Object.entries(SURAH_STATUS).map(([k, v]) => [k, v.label])];
+  const q = normalizeAr(surahSearch.trim());
+  const list = SURAHS.filter(s => (surahFilter === "all" || state.surahs[s.n].status === surahFilter) && (!q || normalizeAr(s.name).includes(q) || String(s.n) === q));
+  return `
+  <div class="toolbar">
+    <div class="chips">${chips.map(([k, l]) => `<button class="chip ${surahFilter === k ? "on" : ""}" data-sf="${k}">${l} <b>${k === "all" ? 114 : SURAHS.filter(s => state.surahs[s.n].status === k).length}</b></button>`).join("")}</div>
+    <input id="sq" class="search" placeholder="ابحث باسم السورة أو رقمها…" value="${esc(surahSearch)}">
+  </div>
+  <div class="grid">
+    ${list.map(s => { const d = state.surahs[s.n]; const st = SURAH_STATUS[d.status];
+      const sp = d.shorts.filter(x => x.status === "published").length;
+      return `<button class="scard" data-open="surah:${s.n}:">
+        <div class="scard-top"><span class="num">${s.n}</span><span class="badge ${st.cls}">${st.label}</span></div>
+        <div class="sname">${s.icon} ${s.name}</div>
+        <div class="muted small">${s.type} · ${s.ayahs} آية · الجزء ${s.juz}</div>
+        <div class="small scard-foot"><span>📱 ${sp}/${d.shorts.length} شورت</span>${d.date ? `<span>📅 ${fmtDate(d.date)}</span>` : ""}</div>
+      </button>`; }).join("") || `<p class="muted">لا نتائج.</p>`}
+  </div>`;
+}
+
+function renderShorts() {
+  const rows = SURAHS.flatMap(s => state.surahs[s.n].shorts.map(sh => ({ s, sh })))
+    .filter(({ sh }) => shortFilter === "all" || (shortFilter === "published" ? sh.status === "published" : sh.status !== "published"));
+  const st = stats();
+  return `
+  <div class="kpis">${kpi("شورتات منشورة", st.shortsPub, "", "k-pub")}${kpi("شورتات غير منشورة", st.shortsUnpub, `منها ${st.shortsRec} مسجلة`, "k-none")}${kpi("الإجمالي", st.shortsPub + st.shortsUnpub)}</div>
+  <div class="toolbar">
+    <div class="chips">
+      <button class="chip ${shortFilter === "all" ? "on" : ""}" data-shf="all">الكل</button>
+      <button class="chip ${shortFilter === "published" ? "on" : ""}" data-shf="published">منشورة</button>
+      <button class="chip ${shortFilter === "unpublished" ? "on" : ""}" data-shf="unpublished">غير منشورة</button>
+    </div>
+    <div class="row">
+      <select id="newShortSurah">${SURAHS.map(s => `<option value="${s.n}">${s.n}. ${s.name}</option>`).join("")}</select>
+      <button class="btn" id="addShortGlobal">＋ شورت جديد</button>
+    </div>
+  </div>
+  <div class="table">
+    <div class="tr th"><span>السورة</span><span>الآيات</span><span>الحالة</span><span>الموعد</span><span></span></div>
+    ${rows.map(({ s, sh }) => `<div class="tr">
+      <span>${s.icon} ${s.name}</span><span>${sh.from ? `${sh.from}–${sh.to}` : "—"}</span>
+      <span><span class="badge ${SHORT_STATUS[sh.status].cls}">${SHORT_STATUS[sh.status].label}</span></span>
+      <span class="muted">${fmtDate(sh.date)}</span>
+      <span><button class="btn ghost sm" data-open="short:${s.n}:${sh.id}">فتح</button></span>
+    </div>`).join("") || `<p class="muted pad">لا توجد شورتات بعد. أضف شورتًا من هنا أو من صفحة أي سورة.</p>`}
+  </div>`;
+}
+
+function renderLives() {
+  const lives = [...state.lives].sort((a, b) => new Date(a.date) - new Date(b.date));
+  return `
+  <div class="card">
+    <h3>🔴 جدولة بث مباشر جديد</h3>
+    <div class="form">
+      <label>عنوان البث<input id="lvTitle" value="🔴 بث مباشر | تلاوات خاشعة بصوت ${esc(state.settings.reciter)} 🤍"></label>
+      <label>الموعد<input id="lvDate" type="datetime-local"></label>
+      <label>السور (اختياري)<input id="lvSurahs" placeholder="مثال: الملك، يس، الواقعة"></label>
+      <label>الخصوصية<select id="lvPrivacy"><option value="public">عام</option><option value="unlisted">غير مدرج</option><option value="private">خاص</option></select></label>
+    </div>
+    <div class="row"><button class="btn" id="lvAdd">حفظ في الخطة</button><button class="btn gold" id="lvAddYT">حفظ + جدولة على يوتيوب</button></div>
+  </div>
+  <div class="table">
+    <div class="tr th"><span>البث</span><span>الموعد</span><span>الحالة</span><span>يوتيوب</span><span></span></div>
+    ${lives.map(l => `<div class="tr">
+      <span>${esc(l.title)}${l.surahs ? `<div class="muted small">${esc(l.surahs)}</div>` : ""}</span>
+      <span class="muted">${fmtDate(l.date)}</span>
+      <span><select data-lvstatus="${l.id}"><option value="planned" ${l.status === "planned" ? "selected" : ""}>مخطط</option><option value="scheduled" ${l.status === "scheduled" ? "selected" : ""}>مجدول</option><option value="done" ${l.status === "done" ? "selected" : ""}>تم</option></select></span>
+      <span>${l.broadcastId ? `<a target="_blank" href="https://youtube.com/watch?v=${esc(l.broadcastId)}">فتح ↗</a>` : `<button class="btn ghost sm" data-lvyt="${l.id}">جدولة</button>`}</span>
+      <span><button class="btn ghost sm" data-lvcopy="${l.id}">نسخ الوصف</button> <button class="btn ghost sm danger" data-lvdel="${l.id}">حذف</button></span>
+    </div>`).join("") || `<p class="muted pad">لا توجد بثوث مخططة.</p>`}
+  </div>`;
+}
+
+function renderCalendar() {
+  const y = calMonth.getFullYear(), m = calMonth.getMonth();
+  const first = new Date(y, m, 1), days = new Date(y, m + 1, 0).getDate();
+  const offset = (first.getDay() + 1) % 7; // الأسبوع يبدأ السبت
+  const byDay = {};
+  allEvents().forEach(e => { const k = ymd(e.date); (byDay[k] = byDay[k] || []).push(e); });
+  const cells = [];
+  for (let i = 0; i < offset; i++) cells.push(`<div class="cell empty"></div>`);
+  for (let d = 1; d <= days; d++) {
+    const k = ymd(new Date(y, m, d)), today = k === ymd(new Date());
+    cells.push(`<div class="cell ${today ? "today" : ""}"><div class="dnum">${d}</div>${(byDay[k] || []).map(e => `<div class="ev ev-${e.kind} ${e.status === "published" || e.status === "done" ? "done" : ""}" data-open="${e.kind}:${e.n || ""}:${e.id || ""}">${esc(e.label)}</div>`).join("")}</div>`);
+  }
+  const tomorrow = ymd(new Date(Date.now() + 864e5));
+  return `
+  <div class="card">
+    <h3>⚙️ توليد خطة نشر تلقائية</h3>
+    <p class="muted small">يوزّع السور غير المنشورة وغير المجدولة على مواعيد منتظمة بالترتيب الذي تختاره. لن يغيّر أي سورة لها موعد مسبقًا.</p>
+    <div class="form">
+      <label>تاريخ البداية<input id="plStart" type="date" value="${tomorrow}"></label>
+      <label>الوقت<input id="plTime" type="time" value="${state.settings.defaultTime}"></label>
+      <label>سورة كل<select id="plEvery"><option value="1">يوم</option><option value="2">يومين</option><option value="3">3 أيام</option><option value="7">أسبوع</option></select></label>
+      <label>الترتيب<select id="plOrder"><option value="mushaf">من البقرة إلى الناس</option><option value="reverse">من الناس إلى البقرة</option></select></label>
+      <label>عدد السور<input id="plCount" type="number" min="1" max="114" value="30"></label>
+      <label>تضمين الفاتحة<select id="plFatiha"><option value="0">لا (نبدأ بالبقرة)</option><option value="1">نعم</option></select></label>
+    </div>
+    <div class="row"><button class="btn gold" id="plGen">توليد الخطة</button><button class="btn ghost danger" id="plClear">مسح المواعيد غير المنشورة</button></div>
+  </div>
+  <div class="cal-head">
+    <button class="btn ghost" id="calPrev">→</button>
+    <h3>${calMonth.toLocaleDateString("ar", { month: "long", year: "numeric" })}</h3>
+    <button class="btn ghost" id="calNext">←</button>
+  </div>
+  <div class="cal">
+    ${["السبت", "الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة"].map(d => `<div class="cell head">${d}</div>`).join("")}
+    ${cells.join("")}
+  </div>
+  <div class="legend"><span class="ev ev-surah">سورة</span><span class="ev ev-short">شورت</span><span class="ev ev-live">بث</span></div>`;
+}
+
+function renderSettings() {
+  const s = state.settings;
+  const field = (k, label, ph = "", type = "text") => `<label>${label}<input data-set="${k}" type="${type}" value="${esc(s[k])}" placeholder="${esc(ph)}"></label>`;
+  const origin = location.origin.startsWith("http") ? location.origin : "(افتح الموقع من رابط http/https)";
+  return `
+  <div class="card">
+    <h3>🎙️ بيانات القناة</h3>
+    <div class="form">
+      ${field("channelName", "اسم القناة الجديدة")}
+      ${field("reciter", "اسم القارئ")}
+      ${field("reciterLatin", "الاسم بالإنجليزية")}
+      ${field("newChannelUrl", "رابط القناة الجديدة", "https://youtube.com/@...")}
+      ${field("mainChannelUrl", "رابط القناة الرئيسية", "https://youtube.com/@...")}
+      ${field("instagramUrl", "إنستغرام", "https://instagram.com/...")}
+      ${field("tiktokUrl", "تيك توك", "https://tiktok.com/@...")}
+      ${field("extraHashtags", "هاشتاجات إضافية", "#تلاوات #راحة_نفسية")}
+      ${field("defaultTime", "وقت النشر الافتراضي", "", "time")}
+      <label>تصنيف يوتيوب<select data-set="categoryId">${[["22", "أشخاص ومدونات"], ["27", "تعليم"], ["29", "منظمات غير ربحية"], ["10", "موسيقى"]].map(([v, l]) => `<option value="${v}" ${s.categoryId === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    </div>
+    <label class="full">تذييل الوصف<textarea data-set="descriptionFooter" rows="2">${esc(s.descriptionFooter)}</textarea></label>
+  </div>
+  <div class="card">
+    <h3>▶️ ربط قناة يوتيوب</h3>
+    <div class="form">${field("clientId", "OAuth Client ID", "xxxxx.apps.googleusercontent.com")}</div>
+    <div class="row">
+      ${YT.connected() ? `<button class="btn" id="ytSync">🔄 مزامنة الفيديوهات من القناة</button><button class="btn ghost" id="ytOff">قطع الاتصال</button>` : `<button class="btn gold" id="ytOn">ربط القناة</button>`}
+    </div>
+    <div id="ytInfo" class="muted small"></div>
+    <details class="guide">
+      <summary>طريقة الحصول على Client ID (مرة واحدة، 10 دقائق)</summary>
+      <ol>
+        <li>افتح <a href="https://console.cloud.google.com/" target="_blank">Google Cloud Console</a> وأنشئ مشروعًا جديدًا باسم «روائع زيد الزبيدي».</li>
+        <li>من «APIs & Services ← Library» فعّل <b>YouTube Data API v3</b>.</li>
+        <li>من «OAuth consent screen» اختر External، واملأ الاسم والبريد، وأضف بريد حساب القناة في <b>Test users</b>.</li>
+        <li>من «Credentials ← Create credentials ← OAuth client ID» اختر <b>Web application</b>.</li>
+        <li>في «Authorized JavaScript origins» أضف عنوان الموقع هذا بالضبط: <code>${esc(origin)}</code></li>
+        <li>انسخ الـ Client ID والصقه في الحقل أعلاه، ثم اضغط «ربط القناة» واختر حساب قناة «${esc(s.channelName)}».</li>
+      </ol>
+      <p><b>ملاحظة مهمة:</b> مشاريع Google غير الموثّقة تجعل الفيديوهات المرفوعة <i>عبر الـ API</i> خاصة فقط. لذلك الطريقة المضمونة: ارفع الفيديو من YouTube Studio كـ«خاص»، ثم الصق رابطه في صفحة السورة هنا واضغط «تطبيق البيانات + الجدولة» — سيُكتب العنوان والوصف والوسوم ويُجدول النشر تلقائيًا. (لرفع مباشر عام من الموقع اطلب توثيق المشروع من Google.)</p>
+    </details>
+  </div>
+  <div class="card">
+    <h3>💾 النسخ الاحتياطي</h3>
+    <p class="muted small">البيانات محفوظة في هذا المتصفح. خذ نسخة احتياطية دوريًا، وانقلها لجهاز آخر بالاستيراد.</p>
+    <div class="row">
+      <button class="btn" id="bkExport">تصدير نسخة احتياطية</button>
+      <label class="btn ghost">استيراد نسخة<input type="file" id="bkImport" accept=".json" hidden></label>
+      <button class="btn ghost" id="csvExport">تصدير العناوين والأوصاف CSV</button>
+    </div>
+  </div>`;
+}
+
+// ---------- نافذة السورة ----------
+function openSurah(n, focusShortId) {
+  const s = SURAHS[n - 1], d = state.surahs[n], set = state.settings;
+  const title = surahTitle(s, set, d.titleOverride), desc = surahDescription(s, set, d.descOverride);
+  const tags = surahTags(s, set), hashtags = surahHashtags(s, set);
+  const dl = d.date ? d.date.slice(0, 16) : "";
+  $("#modal").innerHTML = `
+  <div class="mhead">
+    <div><div class="muted small">سورة رقم ${s.n} · ${s.type} · ${s.ayahs} آية · الجزء ${s.juz}</div><h2>${s.icon} سورة ${s.name}</h2></div>
+    <button class="x" data-close>✕</button>
+  </div>
+  <p class="theme">${esc(s.theme)}</p>
+  <div class="form">
+    <label>الحالة<select id="mStatus">${Object.entries(SURAH_STATUS).map(([k, v]) => `<option value="${k}" ${d.status === k ? "selected" : ""}>${v.label}</option>`).join("")}</select></label>
+    <label>موعد النشر<input id="mDate" type="datetime-local" value="${dl}"></label>
+    <label>رابط/معرّف الفيديو<input id="mVid" value="${esc(d.videoId)}" placeholder="https://youtu.be/..."></label>
+  </div>
+  <div class="field-head"><b>العنوان</b><span class="count ${title.length > LIMITS.title ? "over" : ""}" id="tCount">${title.length}/${LIMITS.title}</span><button class="btn ghost sm" data-copy="mTitle">نسخ</button><button class="btn ghost sm" id="tReset">إعادة التوليد</button></div>
+  <input id="mTitle" class="full" value="${esc(title)}">
+  <div class="field-head"><b>الوصف</b><span class="count ${desc.length > LIMITS.description ? "over" : ""}" id="dCount">${desc.length}/${LIMITS.description}</span><button class="btn ghost sm" data-copy="mDesc">نسخ</button><button class="btn ghost sm" id="dReset">إعادة التوليد</button></div>
+  <textarea id="mDesc" class="full" rows="14">${esc(desc)}</textarea>
+  <div class="field-head"><b>الهاشتاجات</b><button class="btn ghost sm" data-copytext="${esc(hashtags.join(" "))}">نسخ</button></div>
+  <div class="tags">${hashtags.map(h => `<span>${esc(h)}</span>`).join("")}</div>
+  <div class="field-head"><b>الوسوم (Tags)</b><button class="btn ghost sm" data-copytext="${esc(tags.join(", "))}">نسخ</button></div>
+  <div class="tags light">${tags.map(h => `<span>${esc(h)}</span>`).join("")}</div>
+  <label class="full">ملاحظات<textarea id="mNotes" rows="2" placeholder="ملاحظات التسجيل، المقام، المونتاج…">${esc(d.notes)}</textarea></label>
+
+  <div class="yt-box">
+    <b>▶️ يوتيوب</b>
+    <div class="row">
+      <button class="btn gold" id="mApply">تطبيق البيانات + الجدولة على الفيديو</button>
+      <label class="btn ghost">رفع فيديو جديد<input type="file" id="mUpload" accept="video/*" hidden></label>
+      ${d.videoId ? `<a class="btn ghost" target="_blank" href="https://studio.youtube.com/video/${esc(d.videoId)}/edit">فتح في Studio ↗</a>` : ""}
+    </div>
+    <div id="mProg" class="muted small"></div>
+  </div>
+
+  <h3>📱 الشورتات (${d.shorts.filter(x => x.status === "published").length} منشور / ${d.shorts.filter(x => x.status !== "published").length} غير منشور)</h3>
+  <div id="mShorts">${d.shorts.map(sh => shortRow(s, sh, sh.id === focusShortId)).join("") || `<p class="muted small">لا توجد شورتات لهذه السورة.</p>`}</div>
+  <button class="btn ghost" id="mAddShort">＋ إضافة شورت</button>
+  <div class="mfoot"><button class="btn" id="mSave">حفظ</button><button class="btn ghost" data-close>إغلاق</button></div>`;
+  $("#overlay").classList.add("show");
+  bindModal(n);
+  if (focusShortId) $(`[data-short="${focusShortId}"]`)?.scrollIntoView({ block: "center" });
+}
+
+function shortRow(s, sh, open) {
+  const set = state.settings;
+  return `<details class="short" data-short="${sh.id}" ${open ? "open" : ""}>
+    <summary><span>${sh.from ? `الآيات ${sh.from}–${sh.to}` : "شورت"}</span><span class="badge ${SHORT_STATUS[sh.status].cls}">${SHORT_STATUS[sh.status].label}</span><span class="muted small">${fmtDate(sh.date)}</span></summary>
+    <div class="form">
+      <label>من آية<input data-sh="from" type="number" min="1" max="${s.ayahs}" value="${esc(sh.from)}"></label>
+      <label>إلى آية<input data-sh="to" type="number" min="1" max="${s.ayahs}" value="${esc(sh.to)}"></label>
+      <label>الحالة<select data-sh="status">${Object.entries(SHORT_STATUS).map(([k, v]) => `<option value="${k}" ${sh.status === k ? "selected" : ""}>${v.label}</option>`).join("")}</select></label>
+      <label>الموعد<input data-sh="date" type="datetime-local" value="${sh.date ? sh.date.slice(0, 16) : ""}"></label>
+      <label>رابط/معرّف الشورت<input data-sh="videoId" value="${esc(sh.videoId)}"></label>
+    </div>
+    <label class="full">العنوان<input data-sh="title" value="${esc(shortTitle(s, sh, set))}"></label>
+    <div class="row">
+      <button class="btn ghost sm" data-shcopy="title">نسخ العنوان</button>
+      <button class="btn ghost sm" data-shcopy="desc">نسخ الوصف</button>
+      <button class="btn ghost sm" data-shapply>تطبيق + جدولة على يوتيوب</button>
+      <button class="btn ghost sm danger" data-shdel>حذف</button>
+    </div>
+  </details>`;
+}
+
+function parseVideoId(v) {
+  v = (v || "").trim();
+  const m = v.match(/(?:v=|youtu\.be\/|shorts\/|video\/|live\/)([\w-]{11})/);
+  return m ? m[1] : (/^[\w-]{11}$/.test(v) ? v : v);
+}
+
+function collectModal(n) {
+  const d = state.surahs[n], s = SURAHS[n - 1];
+  d.status = $("#mStatus").value;
+  d.date = $("#mDate").value;
+  d.videoId = parseVideoId($("#mVid").value);
+  const t = $("#mTitle").value, ds = $("#mDesc").value;
+  d.titleOverride = t === surahTitle(s, state.settings) ? "" : t;
+  d.descOverride = ds === surahDescription(s, state.settings) ? "" : ds;
+  d.notes = $("#mNotes").value;
+  document.querySelectorAll("#mShorts [data-short]").forEach(el => {
+    const sh = d.shorts.find(x => x.id === el.dataset.short); if (!sh) return;
+    el.querySelectorAll("[data-sh]").forEach(inp => { sh[inp.dataset.sh] = inp.dataset.sh === "videoId" ? parseVideoId(inp.value) : inp.value; });
+    const auto = shortTitle(s, { ...sh, title: "" }, state.settings);
+    if (sh.title === auto) sh.title = "";
+  });
+  save();
+}
+
+function bindModal(n) {
+  const s = SURAHS[n - 1], d = state.surahs[n];
+  const m = $("#modal");
+  m.querySelectorAll("[data-close]").forEach(b => b.onclick = () => { collectModal(n); closeModal(); });
+  $("#mTitle").oninput = e => { $("#tCount").textContent = `${e.target.value.length}/${LIMITS.title}`; $("#tCount").classList.toggle("over", e.target.value.length > LIMITS.title); };
+  $("#mDesc").oninput = e => { $("#dCount").textContent = `${e.target.value.length}/${LIMITS.description}`; $("#dCount").classList.toggle("over", e.target.value.length > LIMITS.description); };
+  $("#tReset").onclick = () => { $("#mTitle").value = surahTitle(s, state.settings); $("#mTitle").oninput({ target: $("#mTitle") }); };
+  $("#dReset").onclick = () => { $("#mDesc").value = surahDescription(s, state.settings); $("#mDesc").oninput({ target: $("#mDesc") }); };
+  m.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => copy($("#" + b.dataset.copy).value, b.dataset.copy === "mTitle" ? "العنوان" : "الوصف"));
+  m.querySelectorAll("[data-copytext]").forEach(b => b.onclick = () => copy(b.dataset.copytext));
+  $("#mDate").onchange = e => { if (e.target.value && ["none", "recorded", "edited"].includes($("#mStatus").value) && $("#mVid").value) $("#mStatus").value = "scheduled"; };
+  $("#mSave").onclick = () => { collectModal(n); toast("تم الحفظ ✓", "ok"); closeModal(); };
+  $("#mAddShort").onclick = () => { collectModal(n); d.shorts.push({ id: uid(), from: "", to: "", status: "planned", date: "", videoId: "", title: "" }); save(); openSurah(n, d.shorts.at(-1).id); };
+
+  m.querySelectorAll("[data-short]").forEach(el => {
+    const sh = d.shorts.find(x => x.id === el.dataset.short);
+    el.querySelector("[data-shdel]").onclick = () => { if (!confirm("حذف هذا الشورت؟")) return; collectModal(n); d.shorts = d.shorts.filter(x => x.id !== sh.id); save(); openSurah(n); };
+    el.querySelectorAll("[data-shcopy]").forEach(b => b.onclick = () => { collectModal(n); copy(b.dataset.shcopy === "title" ? shortTitle(s, sh, state.settings) : shortDescription(s, sh, state.settings)); });
+    el.querySelector("[data-shapply]").onclick = async () => {
+      collectModal(n);
+      if (!sh.videoId) return toast("أدخل رابط الشورت أولًا", "err");
+      try {
+        await YT.updateVideo(sh.videoId, { title: shortTitle(s, sh, state.settings), description: shortDescription(s, sh, state.settings), tags: surahTags(s, state.settings), categoryId: state.settings.categoryId, publishAt: sh.date });
+        if (sh.date && new Date(sh.date) > new Date()) sh.status = "scheduled";
+        save(); toast("تم تطبيق بيانات الشورت على يوتيوب ✓", "ok"); openSurah(n, sh.id);
+      } catch (e) { toast(e.message, "err"); }
+    };
+  });
+
+  const meta = () => ({ title: $("#mTitle").value, description: $("#mDesc").value, tags: surahTags(s, state.settings), categoryId: state.settings.categoryId, publishAt: $("#mDate").value });
+  $("#mApply").onclick = async () => {
+    collectModal(n);
+    if (!d.videoId) return toast("الصق رابط الفيديو أولًا (ارفعه من Studio كخاص)", "err");
+    if ($("#mTitle").value.length > LIMITS.title) return toast("العنوان أطول من 100 حرف", "err");
+    try {
+      $("#mProg").textContent = "جارٍ التطبيق…";
+      await YT.updateVideo(d.videoId, meta());
+      if (d.date && new Date(d.date) > new Date()) d.status = "scheduled";
+      save(); toast("تم تطبيق العنوان والوصف والجدولة ✓", "ok"); openSurah(n);
+    } catch (e) { $("#mProg").textContent = ""; toast(e.message, "err"); }
+  };
+  $("#mUpload").onchange = async e => {
+    const file = e.target.files[0]; if (!file) return;
+    collectModal(n);
+    try {
+      const v = await YT.uploadVideo(file, meta(), p => $("#mProg").textContent = `جارٍ الرفع… ${p}%`);
+      d.videoId = v.id; d.status = d.date && new Date(d.date) > new Date() ? "scheduled" : "edited";
+      save(); toast("تم رفع الفيديو ✓", "ok"); openSurah(n);
+    } catch (err) { $("#mProg").textContent = ""; toast(err.message, "err"); }
+  };
+}
+
+function closeModal() { $("#overlay").classList.remove("show"); render(); }
+
+// ---------- ربط عناصر الصفحات ----------
+function bindView() {
+  const main = $("#main");
+  main.querySelectorAll("[data-open]").forEach(el => el.onclick = () => {
+    const [kind, n, id] = el.dataset.open.split(":");
+    if (kind === "surah") openSurah(+n);
+    else if (kind === "short") openSurah(+n, id);
+    else if (kind === "live") { view = "lives"; render(); }
+  });
+  main.querySelectorAll("[data-sf]").forEach(b => b.onclick = () => { surahFilter = b.dataset.sf; render(); });
+  main.querySelectorAll("[data-shf]").forEach(b => b.onclick = () => { shortFilter = b.dataset.shf; render(); });
+  const sq = $("#sq");
+  if (sq) sq.oninput = e => { surahSearch = e.target.value; const pos = e.target.selectionStart; render(); const n = $("#sq"); n.focus(); n.setSelectionRange(pos, pos); };
+
+  const addSG = $("#addShortGlobal");
+  if (addSG) addSG.onclick = () => { const n = +$("#newShortSurah").value; const sh = { id: uid(), from: "", to: "", status: "planned", date: "", videoId: "", title: "" }; state.surahs[n].shorts.push(sh); save(); openSurah(n, sh.id); };
+
+  // البث
+  const addLive = async (toYT) => {
+    const title = $("#lvTitle").value.trim(), date = $("#lvDate").value;
+    if (!title || !date) return toast("أدخل العنوان والموعد", "err");
+    const live = { id: uid(), title, date, surahs: $("#lvSurahs").value.trim(), privacy: $("#lvPrivacy").value, status: "planned", broadcastId: "" };
+    state.lives.push(live); save();
+    if (toYT) await scheduleLive(live); else toast("تمت إضافة البث للخطة ✓", "ok");
+    render();
+  };
+  if ($("#lvAdd")) { $("#lvAdd").onclick = () => addLive(false); $("#lvAddYT").onclick = () => addLive(true); }
+  main.querySelectorAll("[data-lvdel]").forEach(b => b.onclick = () => { if (confirm("حذف البث من الخطة؟")) { state.lives = state.lives.filter(l => l.id !== b.dataset.lvdel); save(); render(); } });
+  main.querySelectorAll("[data-lvstatus]").forEach(sel => sel.onchange = () => { state.lives.find(l => l.id === sel.dataset.lvstatus).status = sel.value; save(); });
+  main.querySelectorAll("[data-lvcopy]").forEach(b => b.onclick = () => copy(liveDescription(state.lives.find(l => l.id === b.dataset.lvcopy), state.settings), "الوصف"));
+  main.querySelectorAll("[data-lvyt]").forEach(b => b.onclick = async () => { await scheduleLive(state.lives.find(l => l.id === b.dataset.lvyt)); render(); });
+
+  // التقويم والخطة
+  if ($("#calPrev")) {
+    $("#calPrev").onclick = () => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1); render(); };
+    $("#calNext").onclick = () => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1); render(); };
+    $("#plGen").onclick = generatePlan;
+    $("#plClear").onclick = () => {
+      if (!confirm("مسح مواعيد كل السور غير المنشورة وغير المجدولة على يوتيوب؟")) return;
+      SURAHS.forEach(s => { const d = state.surahs[s.n]; if (d.status !== "published" && d.status !== "scheduled") d.date = ""; });
+      save(); render(); toast("تم المسح", "ok");
+    };
+  }
+
+  // الإعدادات
+  main.querySelectorAll("[data-set]").forEach(inp => inp.onchange = () => { state.settings[inp.dataset.set] = inp.value.trim(); save(); toast("تم حفظ الإعدادات ✓", "ok"); });
+  if ($("#ytOn")) $("#ytOn").onclick = async () => {
+    try { await YT.connect(state.settings.clientId); toast("تم الربط بيوتيوب ✓", "ok"); render(); await syncYT(); }
+    catch (e) { toast(e.message, "err"); }
+  };
+  if ($("#ytOff")) $("#ytOff").onclick = () => { YT.disconnect(); render(); };
+  if ($("#ytSync")) $("#ytSync").onclick = syncYT;
+  if ($("#bkExport")) {
+    $("#bkExport").onclick = () => download(`rawaea-zaid-backup-${ymd(new Date())}.json`, JSON.stringify(state, null, 2), "application/json");
+    $("#bkImport").onchange = async e => {
+      try { const data = JSON.parse(await e.target.files[0].text()); localStorage.setItem(STORE_KEY, JSON.stringify(data)); state = load(); render(); toast("تم الاستيراد ✓", "ok"); }
+      catch { toast("ملف غير صالح", "err"); }
+    };
+    $("#csvExport").onclick = exportCSV;
+  }
+}
+
+async function scheduleLive(live) {
+  try {
+    const r = await YT.createLive({ title: live.title, description: liveDescription(live, state.settings) + (live.surahs ? `\n\n📖 السور: ${live.surahs}` : ""), start: live.date, privacy: live.privacy });
+    live.broadcastId = r.id; live.status = "scheduled"; save();
+    toast("تمت جدولة البث على يوتيوب ✓", "ok");
+  } catch (e) { toast(e.message, "err"); }
+}
+
+function generatePlan() {
+  const start = $("#plStart").value, time = $("#plTime").value || "20:00";
+  const every = +$("#plEvery").value, count = +$("#plCount").value || 30;
+  const incFatiha = $("#plFatiha").value === "1";
+  if (!start) return toast("اختر تاريخ البداية", "err");
+  let order = SURAHS.filter(s => incFatiha || s.n !== 1);
+  if ($("#plOrder").value === "reverse") order = [...order].reverse();
+  const targets = order.filter(s => { const d = state.surahs[s.n]; return d.status !== "published" && d.status !== "scheduled" && !d.date; }).slice(0, count);
+  const [hh, mm] = time.split(":").map(Number);
+  let cur = new Date(start + "T00:00");
+  targets.forEach(s => {
+    const dt = new Date(cur); dt.setHours(hh, mm, 0, 0);
+    state.surahs[s.n].date = `${ymd(dt)}T${time}`;
+    cur.setDate(cur.getDate() + every);
+  });
+  save(); calMonth = new Date(new Date(start).getFullYear(), new Date(start).getMonth(), 1);
+  render(); toast(`تمت جدولة ${targets.length} سورة في الخطة ✓`, "ok");
+}
+
+async function syncYT() {
+  const info = $("#ytInfo");
+  try {
+    if (info) info.textContent = "جارٍ قراءة القناة…";
+    const ch = await YT.myChannel();
+    const videos = await YT.allUploads(ch.contentDetails.relatedPlaylists.uploads);
+    let matched = 0, shortsFound = 0;
+    videos.forEach(v => {
+      const n = matchSurah(v.snippet.title); if (!n) return;
+      const d = state.surahs[n];
+      const isShort = /#shorts/i.test(v.snippet.title + " " + v.snippet.description) || isoDurationSec(v.contentDetails.duration) <= 180;
+      const pub = v.status.privacyStatus === "public";
+      const st = pub ? "published" : v.status.publishAt ? "scheduled" : null;
+      const date = v.status.publishAt || (pub ? v.snippet.publishedAt : "");
+      const localDate = date ? ymd(date) + "T" + new Date(date).toTimeString().slice(0, 5) : "";
+      if (isShort) {
+        let sh = d.shorts.find(x => x.videoId === v.id);
+        if (!sh) { sh = { id: uid(), from: "", to: "", status: "recorded", date: "", videoId: v.id, title: v.snippet.title }; d.shorts.push(sh); }
+        if (st) sh.status = st; if (localDate) sh.date = localDate;
+        shortsFound++;
+      } else {
+        d.videoId = v.id;
+        d.status = st || (d.status === "none" || d.status === "recorded" ? "edited" : d.status);
+        if (localDate) d.date = localDate;
+        matched++;
+      }
+    });
+    const lives = await YT.upcomingLives().catch(() => []);
+    lives.forEach(b => {
+      if (state.lives.some(l => l.broadcastId === b.id)) return;
+      state.lives.push({ id: uid(), title: b.snippet.title, date: b.snippet.scheduledStartTime ? ymd(b.snippet.scheduledStartTime) + "T" + new Date(b.snippet.scheduledStartTime).toTimeString().slice(0, 5) : "", surahs: "", privacy: b.status.privacyStatus, status: "scheduled", broadcastId: b.id });
+    });
+    save(); render();
+    const msg = `القناة: ${ch.snippet.title} — ${videos.length} فيديو، طابقنا ${matched} سورة و${shortsFound} شورت و${lives.length} بث قادم.`;
+    toast("تمت المزامنة ✓", "ok");
+    if ($("#ytInfo")) $("#ytInfo").textContent = msg;
+  } catch (e) { if (info) info.textContent = ""; toast(e.message, "err"); }
+}
+
+function download(name, content, type) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([content], { type }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function exportCSV() {
+  const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const rows = [["رقم", "السورة", "الحالة", "الموعد", "الفيديو", "العنوان", "الوصف", "الهاشتاجات", "الوسوم", "شورتات منشورة", "شورتات غير منشورة"]];
+  SURAHS.forEach(s => {
+    const d = state.surahs[s.n];
+    rows.push([s.n, s.name, SURAH_STATUS[d.status].label, d.date, d.videoId, surahTitle(s, state.settings, d.titleOverride), surahDescription(s, state.settings, d.descOverride), surahHashtags(s, state.settings).join(" "), surahTags(s, state.settings).join(", "), d.shorts.filter(x => x.status === "published").length, d.shorts.filter(x => x.status !== "published").length]);
+  });
+  download(`rawaea-zaid-${ymd(new Date())}.csv`, "\uFEFF" + rows.map(r => r.map(q).join(",")).join("\n"), "text/csv;charset=utf-8");
+}
+
+// ---------- البدء ----------
+document.querySelectorAll(".nav button").forEach(b => b.onclick = () => { view = b.dataset.view; render(); window.scrollTo(0, 0); });
+$("#overlay").onclick = e => { if (e.target.id === "overlay") { $("#modal [data-close]")?.click(); } };
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#overlay").classList.contains("show")) $("#modal [data-close]")?.click(); });
+render();
