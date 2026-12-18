@@ -48,7 +48,7 @@ function surahTags(s, settings) {
 function surahTitle(s, settings, override) {
   if (override) return override;
   const phrase = TITLE_PHRASES[(s.n - 1) % TITLE_PHRASES.length];
-  return `${s.icon} سورة ${s.name} كاملة | ${phrase} | ${settings.reciter} 🎧`;
+  return `${s.icon} سورة ${s.name} كاملة | ${phrase} | ${settings.titleName || settings.reciter} 🎧`;
 }
 
 function surahDescription(s, settings, override) {
@@ -109,7 +109,7 @@ ${tags.join(" ")}`.replace(/\n{3,}/g, "\n\n").trim();
 function shortTitle(s, short, settings) {
   if (short.title) return short.title;
   const range = short.from && short.to ? ` (الآيات ${short.from}–${short.to})` : "";
-  return `${s.icon} من سورة ${s.name}${range} | ${settings.reciter} 🤍 #shorts`;
+  return `${s.icon} من سورة ${s.name}${range} | ${settings.titleName || settings.reciter} 🤍 #shorts`;
 }
 
 function shortDescription(s, short, settings) {

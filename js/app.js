@@ -19,6 +19,7 @@ const DEFAULT_SETTINGS = {
   channelName: "روائع زيد الزبيدي",
   reciter: "زيد الزبيدي",
   reciterLatin: "Zaid Alzubaidi",
+  titleName: "Masterpieces of Recitation",
   newChannelUrl: "https://youtube.com/@z_alzubidi2026",
   mainChannelUrl: "",
   instagramUrl: "",
@@ -267,6 +268,7 @@ function renderSettings() {
       ${field("channelName", "اسم القناة الجديدة")}
       ${field("reciter", "اسم القارئ")}
       ${field("reciterLatin", "الاسم بالإنجليزية")}
+      ${field("titleName", "الاسم في العناوين")}
       ${field("newChannelUrl", "رابط القناة الجديدة", "https://youtube.com/@...")}
       ${field("mainChannelUrl", "رابط القناة الرئيسية", "https://youtube.com/@...")}
       ${field("instagramUrl", "إنستغرام", "https://instagram.com/...")}
