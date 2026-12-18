@@ -28,7 +28,9 @@ const DEFAULT_SETTINGS = {
   descriptionFooter: "© جميع الحقوق محفوظة لقناة روائع زيد الزبيدي — يُسمح بالمشاركة مع ذكر المصدر.",
   clientId: "946068039348-t4fol8mqoqv91uhlnuro6sv4c7cq6uio.apps.googleusercontent.com",
   categoryId: "22",
-  defaultTime: "20:00"
+  defaultTime: "20:00",
+  thumbStyle: "night",
+  photo: ""
 };
 
 let state = load();
@@ -98,7 +100,7 @@ function allEvents() {
 function render() {
   document.querySelectorAll(".nav button").forEach(b => b.classList.toggle("active", b.dataset.view === view));
   $("#ytState").innerHTML = YT.connected() ? `<span class="dot on"></span> متصل بيوتيوب` : `<span class="dot"></span> غير متصل`;
-  const fn = { dashboard: renderDashboard, surahs: renderSurahs, shorts: renderShorts, lives: renderLives, calendar: renderCalendar, settings: renderSettings }[view];
+  const fn = { dashboard: renderDashboard, surahs: renderSurahs, shorts: renderShorts, lives: renderLives, calendar: renderCalendar, designs: renderDesigns, settings: renderSettings }[view];
   $("#main").innerHTML = fn();
   bindView();
 }
@@ -300,6 +302,18 @@ function renderSettings() {
     </details>
   </div>
   <div class="card">
+    <h3>🎨 هوية الصور المصغرة</h3>
+    <div class="form">
+      <label>النمط الافتراضي<select data-set="thumbStyle">${Object.entries(THUMB_STYLES).map(([k, v]) => `<option value="${k}" ${s.thumbStyle === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+    </div>
+    <p class="muted small">صورتك الشخصية تظهر داخل دائرة ذهبية في كل الصور المصغرة (اختياري). يُفضّل صورة واضحة للوجه.</p>
+    <div class="row">
+      ${s.photo ? `<img class="pv-photo" src="${s.photo}" alt="">` : ""}
+      <label class="btn">${s.photo ? "تغيير الصورة" : "إضافة صورتك"}<input type="file" id="photoIn" accept="image/*" hidden></label>
+      ${s.photo ? `<button class="btn ghost danger" id="photoDel">إزالة الصورة</button>` : ""}
+    </div>
+  </div>
+  <div class="card">
     <h3>💾 النسخ الاحتياطي</h3>
     <p class="muted small">البيانات محفوظة في هذا المتصفح. خذ نسخة احتياطية دوريًا، وانقلها لجهاز آخر بالاستيراد.</p>
     <div class="row">
@@ -308,6 +322,53 @@ function renderSettings() {
       <button class="btn ghost" id="csvExport">تصدير العناوين والأوصاف CSV</button>
     </div>
   </div>`;
+}
+
+// ---------- التصاميم ----------
+let designsShown = 12;
+function renderDesigns() {
+  const set = state.settings;
+  const handle = (set.newChannelUrl.match(/@[\w.-]+/) || [""])[0];
+  const list = SURAHS.slice(0, designsShown);
+  return `
+  <p class="muted small">معاينة لشكل قناتك على يوتيوب بالصور المصغرة والعناوين التي تولّدها المنصة. اضغط أي فيديو لتعديل تصميمه.</p>
+  <div class="ch-head">
+    <div class="banner"><img id="bnImg" alt="بانر القناة"></div>
+    <div class="ch-info">
+      ${set.photo ? `<img class="avatar" src="${set.photo}" alt="">` : `<div class="avatar">ر</div>`}
+      <div><h2>${esc(set.titleName || set.channelName)}</h2><div class="muted small">${esc(handle)} • ${esc(set.channelName)} • 114 سورة</div></div>
+      <button class="sub-btn">اشتراك</button>
+    </div>
+  </div>
+  <div class="row" style="margin-bottom:14px"><button class="btn gold" id="bnSave">تنزيل بانر القناة (2560×1440)</button></div>
+  <div class="yt-grid" id="ytDesigns">
+    ${list.map(s => { const d = state.surahs[s.n];
+      return `<button class="yt-card" data-open="surah:${s.n}:"><img data-th="${s.n}" alt=""><div class="t">${esc(surahTitle(s, set, d.titleOverride))}</div><div class="m">${esc(set.titleName || set.channelName)} • ${SURAH_STATUS[d.status].label}${d.date ? " • " + fmtDate(d.date) : ""}</div></button>`; }).join("")}
+  </div>
+  ${designsShown < 114 ? `<div class="row" style="justify-content:center;margin-top:18px"><button class="btn" id="dsMore">عرض المزيد</button></div>` : ""}`;
+}
+async function fillDesignThumbs() {
+  const c = document.createElement("canvas");
+  const bn = $("#bnImg");
+  if (bn) { await renderBanner(c, state.settings, 0.3); if (bn.isConnected) bn.src = c.toDataURL("image/jpeg", 0.8); }
+  for (const img of document.querySelectorAll("#ytDesigns img[data-th]")) {
+    if (!img.isConnected) return;
+    const n = +img.dataset.th, d = state.surahs[n];
+    await renderThumb(c, SURAHS[n - 1], { style: d.thumbStyle || state.settings.thumbStyle, hook: d.thumbHook, settings: state.settings, scale: 0.375 });
+    img.src = c.toDataURL("image/jpeg", 0.82);
+  }
+}
+async function thumbBlob(n, vertical = false) {
+  const d = state.surahs[n];
+  const c = await renderThumb(document.createElement("canvas"), SURAHS[n - 1], { style: d.thumbStyle || state.settings.thumbStyle, hook: d.thumbHook, settings: state.settings, vertical });
+  return canvasBlob(c, "image/jpeg", 0.9);
+}
+function shrinkImage(file, max) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => { const sc = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement("canvas"); c.width = img.width * sc; c.height = img.height * sc; c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(img.src); res(c.toDataURL("image/jpeg", 0.85)); };
+    img.onerror = rej; img.src = URL.createObjectURL(file);
+  });
 }
 
 // ---------- نافذة السورة ----------
@@ -336,6 +397,20 @@ function openSurah(n, focusShortId) {
   <div class="field-head"><b>الوسوم (Tags)</b><button class="btn ghost sm" data-copytext="${esc(tags.join(", "))}">نسخ</button></div>
   <div class="tags light">${tags.map(h => `<span>${esc(h)}</span>`).join("")}</div>
   <label class="full">ملاحظات<textarea id="mNotes" rows="2" placeholder="ملاحظات التسجيل، المقام، المونتاج…">${esc(d.notes)}</textarea></label>
+
+  <div class="thumb-box">
+    <b>🎨 الصورة المصغرة</b>
+    <div class="form">
+      <label>النمط<select id="mThStyle">${Object.entries(THUMB_STYLES).map(([k, v]) => `<option value="${k}" ${(d.thumbStyle || state.settings.thumbStyle) === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+      <label>الجملة الجاذبة<input id="mThHook" value="${esc(d.thumbHook ?? defaultHook(n))}" maxlength="22"></label>
+    </div>
+    <canvas id="mThumb"></canvas>
+    <div class="row">
+      <button class="btn" id="mThSave">حفظ الصورة المصغرة</button>
+      <button class="btn ghost" id="mThShort">غلاف شورت (عمودي)</button>
+      <button class="btn ghost" id="mThUp">رفعها على الفيديو</button>
+    </div>
+  </div>
 
   <div class="yt-box">
     <b>▶️ يوتيوب</b>
@@ -430,6 +505,18 @@ function bindModal(n) {
     };
   });
 
+  const drawThumb = () => renderThumb($("#mThumb"), s, { style: $("#mThStyle").value, hook: $("#mThHook").value, settings: state.settings });
+  const keepThumb = () => { d.thumbStyle = $("#mThStyle").value === state.settings.thumbStyle ? "" : $("#mThStyle").value; d.thumbHook = $("#mThHook").value === defaultHook(n) ? undefined : $("#mThHook").value; save(); };
+  drawThumb();
+  $("#mThStyle").onchange = () => { keepThumb(); drawThumb(); };
+  $("#mThHook").oninput = () => { keepThumb(); drawThumb(); };
+  $("#mThSave").onclick = async () => saveImage(await thumbBlob(n), `thumb-${n}-${s.name}.jpg`);
+  $("#mThShort").onclick = async () => saveImage(await thumbBlob(n, true), `short-${n}-${s.name}.jpg`);
+  $("#mThUp").onclick = async () => {
+    collectModal(n);
+    if (!d.videoId) return toast("الصق رابط الفيديو أولًا", "err");
+    try { await YT.setThumbnail(d.videoId, await thumbBlob(n)); toast("تم رفع الصورة المصغرة ✓", "ok"); } catch (e) { toast(e.message, "err"); }
+  };
   const meta = () => ({ title: $("#mTitle").value, description: $("#mDesc").value, tags: surahTags(s, state.settings), categoryId: state.settings.categoryId, publishAt: $("#mDate").value });
   $("#mApply").onclick = async () => {
     collectModal(n);
@@ -439,7 +526,10 @@ function bindModal(n) {
       $("#mProg").textContent = "جارٍ التطبيق…";
       await YT.updateVideo(d.videoId, meta());
       if (d.date && new Date(d.date) > new Date()) d.status = "scheduled";
-      save(); toast("تم تطبيق العنوان والوصف والجدولة ✓", "ok"); openSurah(n);
+      save(); toast("تم تطبيق العنوان والوصف والجدولة ✓", "ok");
+      try { $("#mProg").textContent = "جارٍ رفع الصورة المصغرة…"; await YT.setThumbnail(d.videoId, await thumbBlob(n)); toast("تم رفع الصورة المصغرة ✓", "ok"); }
+      catch (e) { toast(e.message, "err"); }
+      openSurah(n);
     } catch (e) { $("#mProg").textContent = ""; toast(e.message, "err"); }
   };
   $("#mUpload").onchange = async e => {
@@ -500,6 +590,15 @@ function bindView() {
   }
 
   // الإعدادات
+  if ($("#photoIn")) $("#photoIn").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { state.settings.photo = await shrinkImage(f, 600); save(); render(); toast("تمت إضافة الصورة ✓", "ok"); }
+    catch { toast("تعذّر قراءة الصورة", "err"); }
+  };
+  if ($("#photoDel")) $("#photoDel").onclick = () => { state.settings.photo = ""; save(); render(); };
+  if ($("#bnSave")) $("#bnSave").onclick = async () => { const c = await renderBanner(document.createElement("canvas"), state.settings); await saveImage(await canvasBlob(c), "banner-rawaea.jpg"); };
+  if ($("#dsMore")) $("#dsMore").onclick = () => { designsShown += 12; render(); };
+  if ($("#ytDesigns")) fillDesignThumbs();
   main.querySelectorAll("[data-set]").forEach(inp => inp.onchange = () => { state.settings[inp.dataset.set] = inp.value.trim(); save(); toast("تم حفظ الإعدادات ✓", "ok"); });
   if ($("#ytOn")) $("#ytOn").onclick = async () => {
     try { await YT.connect(state.settings.clientId); toast("تم الربط بيوتيوب ✓", "ok"); render(); await syncYT(); }

@@ -142,7 +142,20 @@ const YT = (() => {
     try { localStorage.removeItem("rawaea-yt-token"); } catch {}
   }
 
-  return { connect, connected, disconnect, myChannel, allUploads, upcomingLives, updateVideo, uploadVideo, createLive };
+  async function setThumbnail(videoId, blob) {
+    if (!connected()) throw new Error("غير متصل بيوتيوب");
+    const res = await fetch(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(videoId)}&uploadType=media`, {
+      method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": blob.type }, body: blob
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const m = d.error?.message || ("خطأ " + res.status);
+      throw new Error(res.status === 403 ? "يوتيوب رفض الصورة المصغرة: وثّق القناة برقم الجوال من youtube.com/verify ثم أعد المحاولة. (" + m + ")" : m);
+    }
+    return d;
+  }
+
+  return { connect, connected, disconnect, myChannel, allUploads, upcomingLives, updateVideo, uploadVideo, createLive, setThumbnail };
 })();
 
 // مطابقة عنوان فيديو مع السورة
