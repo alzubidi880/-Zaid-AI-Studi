@@ -102,6 +102,8 @@ function allEvents() {
 // ---------- العرض ----------
 function render() {
   document.querySelectorAll(".nav button").forEach(b => b.classList.toggle("active", b.dataset.view === view));
+  const act = document.querySelector(".nav .active"), nv = act?.parentElement;
+  if (act && nv.scrollWidth > nv.clientWidth) { const a = act.getBoundingClientRect(), r = nv.getBoundingClientRect(); if (a.left < r.left || a.right > r.right) nv.scrollLeft += a.left < r.left ? a.left - r.left - 8 : a.right - r.right + 8; }
   $("#ytState").innerHTML = YT.connected() ? `<span class="dot on"></span> متصل بيوتيوب` : `<span class="dot"></span> غير متصل`;
   const fn = { dashboard: renderDashboard, surahs: renderSurahs, shorts: renderShorts, lives: renderLives, calendar: renderCalendar, designs: renderDesigns, analysis: renderAnalysis, settings: renderSettings }[view];
   $("#main").innerHTML = fn();
