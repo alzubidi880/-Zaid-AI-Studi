@@ -25,7 +25,7 @@ const DEFAULT_SETTINGS = {
   tiktokUrl: "",
   extraHashtags: "",
   descriptionFooter: "© جميع الحقوق محفوظة لقناة روائع زيد الزبيدي — يُسمح بالمشاركة مع ذكر المصدر.",
-  clientId: "",
+  clientId: "946068039348-t4fol8mqoqv91uhlnuro6sv4c7cq6uio.apps.googleusercontent.com",
   categoryId: "22",
   defaultTime: "20:00"
 };
@@ -40,6 +40,7 @@ function load() {
   try { s = JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch {}
   s.settings = { ...DEFAULT_SETTINGS, ...(s.settings || {}) };
   if (!s.settings.newChannelUrl) s.settings.newChannelUrl = DEFAULT_SETTINGS.newChannelUrl;
+  if (!s.settings.clientId) s.settings.clientId = DEFAULT_SETTINGS.clientId;
   s.surahs = s.surahs || {};
   SURAHS.forEach(x => { s.surahs[x.n] = { status: "none", date: "", videoId: "", titleOverride: "", descOverride: "", notes: "", shorts: [], ...(s.surahs[x.n] || {}) }; });
   s.lives = s.lives || [];
