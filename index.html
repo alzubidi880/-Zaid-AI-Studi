@@ -109,6 +109,9 @@ textarea{line-height:1.7;resize:vertical}
 .banner-empty{height:150px;display:grid;place-items:center;color:var(--muted);background:linear-gradient(135deg,var(--panel2),var(--panel))}
 .chk{display:flex!important;flex-direction:row!important;justify-content:flex-start;gap:8px;align-items:center;margin:10px 0;cursor:pointer} .chk input{width:18px!important;height:18px;margin:0} .thumb-box .row{margin-top:10px}
 .pv-banner{height:70px;border-radius:8px;object-fit:cover;aspect-ratio:16/9;border:1px solid var(--line)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px}
+.an-tbl{width:100%;border-collapse:collapse;font-size:14px} .an-tbl th,.an-tbl td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:start;vertical-align:middle} .an-tbl th{color:var(--muted);font-weight:500} .an-tbl td.an-n{white-space:nowrap;font-variant-numeric:tabular-nums}
+.an-tbl img{width:96px;border-radius:6px;display:block} .an-tbl a{color:inherit;text-decoration:none} .tbl-wrap{overflow-x:auto}
 .pv-photo{width:70px;height:70px;border-radius:50%;object-fit:cover;border:2px solid var(--gold)}
 #toasts{position:fixed;bottom:20px;left:20px;z-index:20;display:flex;flex-direction:column;gap:8px}
 .toast{background:var(--panel2);border:1px solid var(--line);padding:10px 16px;border-radius:10px;max-width:380px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
@@ -117,7 +120,7 @@ textarea{line-height:1.7;resize:vertical}
   header{backdrop-filter:none;background:var(--bg)}
   .top{flex-wrap:wrap;justify-content:space-between} .logo{font-size:19px}
   .nav{position:fixed;bottom:0;left:0;right:0;background:var(--panel);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom));justify-content:space-around;z-index:6}
-  .nav button{padding:8px 4px;font-size:12px}
+  .nav button{flex:1 1 auto;min-width:0;padding:8px 2px;font-size:11.5px}
   h1{font-size:28px} .ring{width:90px;height:90px} .ring span{font-size:20px}
   .cols{grid-template-columns:1fr}
   .tr{grid-template-columns:1fr 1fr;font-size:14px} .tr.th{display:none}
@@ -138,6 +141,7 @@ textarea{line-height:1.7;resize:vertical}
       <button data-view="lives">البث</button>
       <button data-view="calendar">الجدول</button>
       <button data-view="designs">التصاميم</button>
+      <button data-view="analysis">التحليل</button>
       <button data-view="settings">الإعدادات</button>
     </nav>
     <div id="ytState"></div>

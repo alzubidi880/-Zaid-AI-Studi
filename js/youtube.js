@@ -71,6 +71,29 @@ const YT = (() => {
     return videos;
   }
 
+  // بيانات عامة لأي قناة (للتحليل)
+  async function channelByHandle(handle) {
+    const h = handle.replace(/^.*@/, "").replace(/[/?].*$/, "").trim();
+    const d = await api("/channels", { params: { part: "snippet,contentDetails,statistics", forHandle: "@" + h } });
+    if (!d.items?.length) throw new Error("لم يُعثر على قناة بهذا المعرّف: @" + h);
+    return d.items[0];
+  }
+  async function publicVideos(uploadsPlaylist, onProgress) {
+    const ids = [];
+    let pageToken;
+    do {
+      const d = await api("/playlistItems", { params: { part: "contentDetails", playlistId: uploadsPlaylist, maxResults: 50, pageToken } });
+      d.items.forEach(i => ids.push(i.contentDetails.videoId));
+      pageToken = d.nextPageToken; onProgress?.(`جارٍ جمع القائمة… ${ids.length}`);
+    } while (pageToken && ids.length < 3000);
+    const out = [];
+    for (let i = 0; i < ids.length; i += 50) {
+      const d = await api("/videos", { params: { part: "snippet,statistics,contentDetails", id: ids.slice(i, i + 50).join(",") } });
+      out.push(...d.items); onProgress?.(`جارٍ قراءة الأرقام… ${out.length}/${ids.length}`);
+    }
+    return out;
+  }
+
   async function upcomingLives() {
     const d = await api("/liveBroadcasts", { params: { part: "snippet,status", broadcastStatus: "upcoming", maxResults: 50 } });
     return d.items || [];
@@ -155,7 +178,7 @@ const YT = (() => {
     return d;
   }
 
-  return { connect, connected, disconnect, myChannel, allUploads, upcomingLives, updateVideo, uploadVideo, createLive, setThumbnail };
+  return { connect, connected, disconnect, myChannel, allUploads, upcomingLives, updateVideo, uploadVideo, createLive, setThumbnail, channelByHandle, publicVideos };
 })();
 
 // مطابقة عنوان فيديو مع السورة

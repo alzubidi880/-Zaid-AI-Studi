@@ -103,7 +103,7 @@ function allEvents() {
 function render() {
   document.querySelectorAll(".nav button").forEach(b => b.classList.toggle("active", b.dataset.view === view));
   $("#ytState").innerHTML = YT.connected() ? `<span class="dot on"></span> متصل بيوتيوب` : `<span class="dot"></span> غير متصل`;
-  const fn = { dashboard: renderDashboard, surahs: renderSurahs, shorts: renderShorts, lives: renderLives, calendar: renderCalendar, designs: renderDesigns, settings: renderSettings }[view];
+  const fn = { dashboard: renderDashboard, surahs: renderSurahs, shorts: renderShorts, lives: renderLives, calendar: renderCalendar, designs: renderDesigns, analysis: renderAnalysis, settings: renderSettings }[view];
   $("#main").innerHTML = fn();
   bindView();
 }
@@ -162,7 +162,7 @@ function renderSurahs() {
     ${list.map(s => { const d = state.surahs[s.n]; const st = SURAH_STATUS[d.status];
       const sp = d.shorts.filter(x => x.status === "published").length;
       return `<button class="scard" data-open="surah:${s.n}:">
-        <div class="scard-top"><span class="num">${s.n}</span><span class="badge ${st.cls}">${st.label}</span></div>
+        <div class="scard-top"><span class="an-n">${s.n}</span><span class="badge ${st.cls}">${st.label}</span></div>
         <div class="sname">${s.icon} ${s.name}</div>
         <div class="muted small">${s.type} · ${s.ayahs} آية · الجزء ${s.juz}</div>
         <div class="small scard-foot"><span>📱 ${sp}/${d.shorts.length} شورت</span>${d.date ? `<span>📅 ${fmtDate(d.date)}</span>` : ""}</div>
@@ -327,6 +327,103 @@ function renderSettings() {
       <button class="btn ghost" id="csvExport">تصدير العناوين والأوصاف CSV</button>
     </div>
   </div>`;
+}
+
+// ---------- تحليل قناة ----------
+const AN_KEY = "rawaea-analysis-v1";
+let analysis = (() => { try { return JSON.parse(localStorage.getItem(AN_KEY) || "null"); } catch { return null; } })();
+const nf = n => Number(n || 0).toLocaleString("en-US");
+const nfc = n => Number(n || 0).toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
+const median = a => { if (!a.length) return 0; const b = [...a].sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : Math.round((b[m - 1] + b[m]) / 2); };
+const sum = a => a.reduce((x, y) => x + y, 0);
+const fmtDur = s => s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+async function runAnalysis(handle) {
+  const prog = t => { const el = $("#anProg"); if (el) el.textContent = t; };
+  prog("جارٍ البحث عن القناة…");
+  const ch = await YT.channelByHandle(handle);
+  const vids = await YT.publicVideos(ch.contentDetails.relatedPlaylists.uploads, prog);
+  analysis = {
+    at: new Date().toISOString(), handle,
+    ch: { id: ch.id, title: ch.snippet.title, created: ch.snippet.publishedAt, subs: +ch.statistics.subscriberCount || 0, hidden: ch.statistics.hiddenSubscriberCount, views: +ch.statistics.viewCount || 0, count: +ch.statistics.videoCount || 0 },
+    rows: vids.map(v => ({ id: v.id, t: v.snippet.title, d: v.snippet.publishedAt, s: isoDurationSec(v.contentDetails.duration), v: +v.statistics.viewCount || 0, l: +v.statistics.likeCount || 0, c: +v.statistics.commentCount || 0, live: v.snippet.liveBroadcastContent !== "none" || !!v.liveStreamingDetails }))
+  };
+  try { localStorage.setItem(AN_KEY, JSON.stringify(analysis)); } catch {}
+  prog("");
+}
+
+function analysisStats(A) {
+  const rows = A.rows.filter(r => r.s > 0);
+  const shorts = rows.filter(r => r.s <= 180), longs = rows.filter(r => r.s > 180);
+  const now = Date.now(), day = 864e5;
+  const last = rows.reduce((m, r) => r.d > m ? r.d : m, "");
+  const grp = (list, keyFn) => { const g = {}; list.forEach(r => (g[keyFn(r)] ||= []).push(r)); return g; };
+  const years = Object.entries(grp(rows, r => r.d.slice(0, 4))).sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([y, l]) => ({ y, n: l.length, sh: l.filter(r => r.s <= 180).length, views: sum(l.map(r => r.v)), med: median(l.map(r => r.v)) }));
+  const buckets = [["أقل من 5 د", 0, 300], ["5–15 د", 300, 900], ["15–30 د", 900, 1800], ["30–60 د", 1800, 3600], ["أكثر من ساعة", 3600, 1e9]]
+    .map(([k, a, b]) => { const l = longs.filter(r => r.s > a && r.s <= b); return { k, n: l.length, med: median(l.map(r => r.v)) }; }).filter(b => b.n);
+  const sur = {};
+  rows.forEach(r => { const n = matchSurah(r.t); if (n) { (sur[n] ||= { n, cnt: 0, views: 0, sh: 0 }); sur[n].cnt++; sur[n].views += r.v; if (r.s <= 180) sur[n].sh++; } });
+  const surahs = Object.values(sur).sort((a, b) => b.views - a.views);
+  const eng = rows.filter(r => r.v >= 1000).map(r => ({ ...r, e: (r.l + r.c) / r.v })).sort((a, b) => b.e - a.e);
+  // «حيّة»: معدل المشاهدات اليومي منذ النشر
+  const vel = rows.filter(r => now - new Date(r.d) > 30 * day).map(r => ({ ...r, pd: r.v / ((now - new Date(r.d)) / day) })).sort((a, b) => b.pd - a.pd);
+  const wd = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+  const days = Object.entries(grp(rows, r => new Date(r.d).getDay())).map(([k, l]) => ({ k: wd[k], n: l.length, med: median(l.map(r => r.v)) })).sort((a, b) => b.med - a.med);
+  return { rows, shorts, longs, last, daysSince: last ? Math.floor((now - new Date(last)) / day) : null, years, buckets, surahs, eng, vel, days,
+    top: [...rows].sort((a, b) => b.v - a.v),
+    shTop: [...shorts].sort((a, b) => b.v - a.v), lgTop: [...longs].sort((a, b) => b.v - a.v) };
+}
+
+function vidRow(r, extra = "") {
+  return `<tr><td><a href="https://youtu.be/${esc(r.id)}" target="_blank"><img loading="lazy" src="https://i.ytimg.com/vi/${esc(r.id)}/mqdefault.jpg" alt=""></a></td>
+    <td><a href="https://youtu.be/${esc(r.id)}" target="_blank">${esc(r.t)}</a><div class="muted small">${r.s <= 180 ? "شورت" : "فيديو"} · ${fmtDur(r.s)} · ${fmtDate(r.d)}</div></td>
+    <td class="an-n">${nf(r.v)}</td>${extra}</tr>`;
+}
+
+let anTab = "top";
+function renderAnalysis() {
+  const def = analysis?.handle || "@z_alzubidi";
+  const head = `
+  <div class="card">
+    <h3>🔎 تحليل قناة يوتيوب</h3>
+    <p class="muted small">يقرأ البيانات العامة لأي قناة (المشاهدات، الإعجابات، التعليقات، المدة، التاريخ) عبر اتصالك بيوتيوب. لا يعدّل أي شيء في القناة.</p>
+    <div class="row"><input id="anHandle" value="${esc(def)}" dir="ltr" style="max-width:280px"><button class="btn gold" id="anRun">${analysis ? "إعادة التحليل" : "حلّل القناة"}</button>${analysis ? `<button class="btn ghost" id="anCsv">تنزيل البيانات CSV</button>` : ""}<span class="muted small" id="anProg"></span></div>
+  </div>`;
+  if (!analysis) return head;
+  const A = analysis, S = analysisStats(A);
+  const shV = sum(S.shorts.map(r => r.v)), lgV = sum(S.longs.map(r => r.v));
+  const tabs = [["top", "الأعلى مشاهدة"], ["long", "أفضل الفيديوهات"], ["short", "أفضل الشورتس"], ["alive", "ما زالت حيّة"], ["eng", "الأعلى تفاعلًا"], ["surahs", "السور"], ["time", "الزمن والتوقيت"]];
+  const list = { top: S.top, long: S.lgTop, short: S.shTop, alive: S.vel, eng: S.eng }[anTab];
+  const extraH = anTab === "alive" ? "<th>مشاهدة/يوم</th>" : anTab === "eng" ? "<th>التفاعل</th>" : "<th>إعجاب</th>";
+  const extra = r => anTab === "alive" ? `<td class="an-n">${nf(Math.round(r.pd))}</td>` : anTab === "eng" ? `<td class="an-n">${(r.e * 100).toFixed(1)}%</td>` : `<td class="an-n">${nf(r.l)}</td>`;
+  let body = "";
+  if (list) body = `<div class="tbl-wrap"><table class="an-tbl"><tr><th></th><th>العنوان</th><th>المشاهدات</th>${extraH}</tr>${list.slice(0, 25).map(r => vidRow(r, extra(r))).join("")}</table></div>`;
+  else if (anTab === "surahs") body = S.surahs.length ? `<div class="tbl-wrap"><table class="an-tbl"><tr><th>السورة</th><th>المقاطع</th><th>منها شورتس</th><th>مجموع المشاهدات</th><th>متوسط المقطع</th></tr>${S.surahs.map(x => `<tr><td>${SURAHS[x.n - 1].icon} ${SURAHS[x.n - 1].name}</td><td class="an-n">${x.cnt}</td><td class="an-n">${x.sh}</td><td class="an-n">${nf(x.views)}</td><td class="an-n">${nf(Math.round(x.views / x.cnt))}</td></tr>`).join("")}</table></div>` : `<p class="muted">لم تُذكر أسماء سور في العناوين.</p>`;
+  else body = `<div class="grid2">
+    <div><b>حسب سنة النشر</b><div class="tbl-wrap"><table class="an-tbl"><tr><th>السنة</th><th>المنشور</th><th>شورتس</th><th>المشاهدات</th><th>الوسيط</th></tr>${S.years.map(y => `<tr><td>${y.y}</td><td class="an-n">${y.n}</td><td class="an-n">${y.sh}</td><td class="an-n">${nf(y.views)}</td><td class="an-n">${nf(y.med)}</td></tr>`).join("")}</table></div></div>
+    <div><b>طول الفيديو (غير الشورتس)</b><div class="tbl-wrap"><table class="an-tbl"><tr><th>المدة</th><th>العدد</th><th>وسيط المشاهدات</th></tr>${S.buckets.map(b => `<tr><td>${b.k}</td><td class="an-n">${b.n}</td><td class="an-n">${nf(b.med)}</td></tr>`).join("")}</table></div>
+    <b style="display:block;margin-top:16px">يوم النشر</b><div class="tbl-wrap"><table class="an-tbl"><tr><th>اليوم</th><th>المنشور</th><th>وسيط المشاهدات</th></tr>${S.days.map(b => `<tr><td>${b.k}</td><td class="an-n">${b.n}</td><td class="an-n">${nf(b.med)}</td></tr>`).join("")}</table></div></div>
+  </div>`;
+  return head + `
+  <div class="kpis">
+    ${kpi("المشتركون", A.ch.hidden ? "مخفي" : nfc(A.ch.subs), "")}
+    ${kpi("إجمالي المشاهدات", nfc(A.ch.views), nf(A.ch.views))}
+    ${kpi("الفيديوهات", nf(S.longs.length), "وسيط " + nf(median(S.longs.map(r => r.v))))}
+    ${kpi("الشورتس", nf(S.shorts.length), "وسيط " + nf(median(S.shorts.map(r => r.v))))}
+    ${kpi("منذ آخر نشر", S.daysSince === null ? "—" : `${nf(S.daysSince)} يوم`, S.last ? fmtDate(S.last) : "")}
+  </div>
+  <p class="muted small">${esc(A.ch.title)} · حُلّلت في ${fmtDate(A.at)} · حصة المشاهدات: الفيديوهات ${lgV + shV ? Math.round(lgV / (lgV + shV) * 100) : 0}% والشورتس ${lgV + shV ? Math.round(shV / (lgV + shV) * 100) : 0}% · الشورت هنا = 3 دقائق أو أقل.</p>
+  <div class="chips">${tabs.map(([k, v]) => `<button class="chip ${anTab === k ? "on" : ""}" data-antab="${k}">${v}</button>`).join("")}</div>
+  <div class="card">${body}</div>`;
+}
+
+function exportAnalysisCSV() {
+  const q = v => `"${String(v).replace(/"/g, '""')}"`;
+  const lines = [["id", "title", "published", "seconds", "type", "views", "likes", "comments", "surah"].join(",")]
+    .concat(analysis.rows.map(r => [r.id, q(r.t), r.d, r.s, r.s <= 180 ? "short" : "video", r.v, r.l, r.c, matchSurah(r.t) || ""].join(",")));
+  const blob = new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `channel-${analysis.handle.replace(/\W/g, "")}.csv`; a.click();
 }
 
 // ---------- التصاميم ----------
@@ -599,6 +696,14 @@ function bindView() {
     catch { toast("تعذّر قراءة الصورة", "err"); }
   };
   if ($("#bannerDel")) $("#bannerDel").onclick = () => { state.settings.banner = ""; save(); render(); };
+  if ($("#anRun")) $("#anRun").onclick = async () => {
+    const h = $("#anHandle").value.trim(); if (!h) return;
+    if (!YT.connected()) return toast("اربط يوتيوب أولًا من الإعدادات أو الأعلى", "err");
+    $("#anRun").disabled = true;
+    try { await runAnalysis(h); render(); toast("اكتمل التحليل ✓", "ok"); } catch (e) { $("#anRun").disabled = false; $("#anProg").textContent = ""; toast(e.message, "err"); }
+  };
+  if ($("#anCsv")) $("#anCsv").onclick = exportAnalysisCSV;
+  main.querySelectorAll("[data-antab]").forEach(b => b.onclick = () => { anTab = b.dataset.antab; render(); });
   if ($("#dsMore")) $("#dsMore").onclick = () => { designsShown += 24; render(); };
   main.querySelectorAll("[data-set]").forEach(inp => inp.onchange = () => { state.settings[inp.dataset.set] = inp.value.trim(); save(); toast("تم حفظ الإعدادات ✓", "ok"); });
   if ($("#ytOn")) $("#ytOn").onclick = async () => {
