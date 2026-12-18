@@ -3,6 +3,9 @@ const YT = (() => {
   const API = "https://www.googleapis.com/youtube/v3";
   const SCOPE = "https://www.googleapis.com/auth/youtube";
   let token = null, tokenExp = 0, tokenClient = null;
+  // نحفظ مفتاح الدخول المؤقت (ساعة) حتى لا ينقطع الاتصال عند تحديث الصفحة
+  try { const t = JSON.parse(localStorage.getItem("rawaea-yt-token") || "null"); if (t && t.exp > Date.now()) { token = t.token; tokenExp = t.exp; } } catch {}
+  const keep = () => { try { localStorage.setItem("rawaea-yt-token", JSON.stringify({ token, exp: tokenExp })); } catch {} };
 
   function loadGis() {
     return new Promise((resolve, reject) => {
@@ -22,7 +25,7 @@ const YT = (() => {
         client_id: clientId, scope: SCOPE,
         callback: (r) => {
           if (r.error) return reject(new Error(r.error_description || r.error));
-          token = r.access_token; tokenExp = Date.now() + (r.expires_in - 60) * 1000;
+          token = r.access_token; tokenExp = Date.now() + (r.expires_in - 60) * 1000; keep();
           resolve();
         }
       });
@@ -136,6 +139,7 @@ const YT = (() => {
   function disconnect() {
     if (token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token, () => {});
     token = null; tokenExp = 0;
+    try { localStorage.removeItem("rawaea-yt-token"); } catch {}
   }
 
   return { connect, connected, disconnect, myChannel, allUploads, upcomingLives, updateVideo, uploadVideo, createLive };
